@@ -85,7 +85,7 @@ jobs:
           ruff format --check scripts
       - name: Headless unit, HTTP, editor, and packaging tests
         run: python scripts/test.py
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Installer and release tooling tests (no publishing)
@@ -143,7 +143,7 @@ jobs:
         run: |
           python scripts/release_candidate.py dist/release-candidate/release.patch \
             --source "$SOURCE_SHA" --sha256 "$PATCH_SHA256" --tree "$TREE_SHA" --version "$VERSION"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
