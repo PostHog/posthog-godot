@@ -175,7 +175,26 @@ jobs:
           NEW_VERSION: ${{ needs.prepare-candidate.outputs.version }}
           EXPECTED_TREE_SHA: ${{ needs.prepare-candidate.outputs.tree-sha }}
         run: python scripts/commit_release.py
+      # Revoke the release token before repo Python runs. The action's post step then only warns that revoking the already-revoked token failed.
+      - name: Revoke GitHub App token
+        id: revoke-token
+        continue-on-error: true
+        if: always() && steps.releaser.outputs.token != ''
+        env:
+          GH_APP_TOKEN: ${{ steps.releaser.outputs.token }}
+        run: |
+          curl -fsS --connect-timeout 10 --max-time 30 -X DELETE \
+            -H "Authorization: Bearer $GH_APP_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/installation/token
+      - name: Fail if the GitHub App token wasn't revoked
+        if: steps.revoke-token.outcome == 'failure'
+        run: |
+          echo "::error::Revoking the GitHub App token failed, so the release wasn't built or published."
+          exit 1
       - name: Check out the signed commit and verify its tested tree
+        if: steps.revoke-token.outcome == 'success'
         env:
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
           TREE_SHA: ${{ needs.prepare-candidate.outputs.tree-sha }}
@@ -188,6 +207,7 @@ jobs:
           git diff --exit-code
           python scripts/release.py "$VERSION" --check
       - name: Build and validate final assets with commit-pinned documentation
+        if: steps.revoke-token.outcome == 'success'
         env:
           VERSION: ${{ needs.prepare-candidate.outputs.version }}
         run: |
@@ -204,9 +224,16 @@ jobs:
             dist/asset-library.json
           if-no-files-found: error
           overwrite: true
+      # A fresh token, minted after the build ran, so repo Python never runs while a token exists.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: releaser-publish
+        with:
+          client-id: ${{ secrets.GH_APP_POSTHOG_GODOT_RELEASER_APP_ID }}
+          private-key: ${{ secrets.GH_APP_POSTHOG_GODOT_RELEASER_PRIVATE_KEY }}
+          permission-contents: write
       - name: Verify immutable source and publish experimental prerelease
         env:
-          GH_TOKEN: ${{ steps.releaser.outputs.token }}
+          GH_TOKEN: ${{ steps.releaser-publish.outputs.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare-candidate.outputs.version }}
           SOURCE_SHA: ${{ steps.commit.outputs.sha }}
