@@ -14,16 +14,16 @@ Tags exactly match the SDK version, **without a `v` prefix**: use `0.1.3`, not `
 | Push a version tag | No release workflow; tags are created by the pipeline. |
 | Submit or update an Asset Library listing | Separate manual action by a registered maintainer, followed by moderation. |
 
-The [Release workflow](.github/workflows/release.yml) serializes releases. Queued runs check out the latest `main` and consume only still-pending change intents; runs with none skip publication. pnpm's ledger prevents already-consumed intents from being released again.
+The [Release workflow](.github/workflows/release.yml) serializes releases. Queued runs check out the latest `main` and consume only still-pending change intents; runs with none skip publication. pnpm's ledger prevents already-consumed intents from being released again. Every run first checks that the version on `main` was released; see [Unfinished releases](#unfinished-releases).
 
 The job sequence is `prepare-candidate` → `verify` → `notify-approval-needed` → `publish`, following the PHP SDK's prepare, verify, approve, then commit/publish flow:
 
 1. In a read-only job, pnpm 11.13.1 applies pending change intents locally, updates `package.json` and `CHANGELOG.md`, and records consumed intents in `.changeset/ledger.yaml`. `scripts/bump_version.py` synchronizes the three Godot declarations. The job uploads a patch and records its SHA-256 checksum, source commit, and resulting Git tree SHA. **No version commit or remote change is made.**
 2. The reusable [CI workflow](.github/workflows/ci.yml) checks out the source commit and applies the exact patch in every desktop and Web job. `scripts/release_candidate.py` verifies the patch checksum, resulting tree, and versions. CI runs formatting/linting, unit/HTTP/editor/packaging tests, Windows/macOS/Linux exports, and Chromium Web tests. macOS uses Godot 4.5.1; other platforms retain the 4.5 baseline.
 3. Slack receives an approval request. Review the candidate patch, workflow summary, and CI results, then approve the **single `Release` deployment** in GitHub.
-4. Only after approval does `publish` obtain the environment-protected App key. It reapplies the verified patch and creates a GitHub-signed version commit on `main`. The expected-parent check rejects concurrent changes to `main`. A retry can reuse an already-created signed commit only when its parent, tree, and release message match this candidate exactly.
+4. Only after approval does `publish` obtain the environment-protected App key. It reapplies the verified patch and creates a GitHub-signed version commit on `main`. The expected-parent check rejects changes to `main` made before that commit. A retry can reuse an already-created signed commit only when its parent, tree, and release message match this candidate exactly.
 5. The same approved job checks out the signed commit and requires its Git tree to match the tested candidate. It then builds and validates the final addon ZIP and generates `SHA256SUMS` and `asset-library.json`. Packaging happens after the commit so repository documentation links, the icon URL, and source metadata contain the **final commit SHA**, not the candidate's parent. No source changes are made after verification.
-6. The job verifies checksums, version, and source SHA, creates the unprefixed tag at that commit, and publishes the experimental prerelease. An existing tag is accepted only if it resolves to the same commit. Release creation does not overwrite an existing release.
+6. The job verifies checksums, version, and source SHA, creates the unprefixed tag at that commit, and publishes the experimental prerelease. An existing tag is accepted only if it resolves to the same commit. An already published release is left as is. The release notes include the changelog entries of any untagged versions back to the last tag.
 
 No other job has the App credentials, and there is no second environment or approval. The Slack approval thread receives messages and reactions for approval (✅), successful publication (🚀), or rejection (🚫). Failures and cancellations are reported by the failure notification workflow below. Rejected approvals do not send a PostHog failure event; workflow failures still do.
 
@@ -85,11 +85,19 @@ After approval, `release-assets` contains `posthog-godot-<version>.zip`, `asset-
 
 A failed candidate check or rejected approval leaves `main`, versions, and remote intents unchanged. If `main` moves before committing the approved patch, the workflow fails safely. Dispatch a fresh run on `main` to prepare and verify a new candidate before approving again.
 
-If publication fails **after the version commit**, fix the underlying infrastructure issue and **re-run failed jobs in the original run**, preserving the verified patch and metadata. The job recognizes and reuses its already-created signed commit if it is still the tip of `main` and its parent, tree, and message match. It does not create another version commit. A fresh dispatch sees consumed intents and will not republish that version. If `main` has advanced again or a code fix is needed, release a new version rather than overwriting history.
+If publication fails **after the version commit**, fix the underlying infrastructure issue and **re-run failed jobs in the original run**, preserving the verified patch and metadata. The job recognizes and reuses its already-created signed commit if its parent, tree, and message match, even if `main` has advanced since. It does not create another version commit. A fresh dispatch fails because the version on `main` is unfinished. If a code fix is needed, release a new version rather than overwriting history; see [Unfinished releases](#unfinished-releases).
 
 Inspect any existing tag/release before retrying publication. Never replace a published release, overwrite its assets, move a tag, or disable signing to work around a failure. Candidate patches are retained for five days. If an artifact expires before any commit, dispatch a fresh candidate; if the version commit already exists, ship a new version rather than synthesizing an unverified patch.
 
 After publication, download and verify the release files. Install the ZIP into a fresh Godot 4.5+ project (4.5.1+ on macOS), enable the plugin, create/select a config resource, and reopen the editor. Check the installed documentation links too.
+
+### Unfinished releases
+
+Release stops before approval when the version on `main` has no tag, or has a tag but no published GitHub release. This keeps the next release from bumping past a version that never shipped. It also stops when no change intents are pending, so **Re-run all jobs** on a half-finished release fails.
+
+1. Use **Re-run failed jobs** (not **Re-run all jobs**) on the earlier Release run and approve it. It reuses the version commit and creates only what is missing.
+2. Re-run the blocked run, or dispatch Release on `main`.
+3. If the earlier run can't finish, for example because its candidate patch expired after five days or the version needs a code fix, abandon the version. Merge a change intent, then run `gh workflow run release.yml --ref main -f allow_untagged=true`. The next release notes include the abandoned version's changes, unless it was already tagged.
 
 ### Failed or cancelled release
 

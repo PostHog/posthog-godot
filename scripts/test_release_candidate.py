@@ -86,6 +86,7 @@ class ReleaseCandidateTests(unittest.TestCase):
             "parents": [],
             "commit": {"tree": {"sha": "0" * 40}, "message": "source"},
         }
+        self.later = []
         self.requests = []
         self.real_run = subprocess.run
 
@@ -96,8 +97,15 @@ class ReleaseCandidateTests(unittest.TestCase):
         if command[0] != "gh":
             return self.real_run(command, **kwargs)
         self.requests.append((command, kwargs))
-        if command == ["gh", "api", "repos/PostHog/posthog-godot/commits/main"]:
-            response = self.remote
+        if command == [
+            "gh",
+            "api",
+            f"repos/PostHog/posthog-godot/compare/{self.source}...main",
+        ]:
+            if self.remote["sha"] == self.source:
+                response = {"status": "identical", "commits": []}
+            else:
+                response = {"status": "ahead", "commits": [self.remote, *self.later]}
         elif command == ["gh", "api", "graphql", "--input", "-"]:
             if self.remote["sha"] != self.source:
                 raise subprocess.CalledProcessError(1, command, stderr="main moved")
@@ -233,6 +241,16 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_retry_reuses_the_signed_release_commit(self):
         self.remote = self.existing_release()
+        self.commit()
+        self.assertFalse(any(command[2] == "graphql" for command, _ in self.requests))
+        self.assertEqual(self.output.read_text(), "sha=" + "b" * 40 + "\n")
+
+    def test_retry_reuses_the_release_commit_after_main_advances(self):
+        self.remote = self.existing_release()
+        later = copy.deepcopy(self.remote)
+        later["sha"] = "d" * 40
+        later["parents"] = [{"sha": self.remote["sha"]}]
+        self.later = [later]
         self.commit()
         self.assertFalse(any(command[2] == "graphql" for command, _ in self.requests))
         self.assertEqual(self.output.read_text(), "sha=" + "b" * 40 + "\n")
