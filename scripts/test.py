@@ -30,12 +30,11 @@ class Handler(BaseHTTPRequestHandler):
             parse_constant=reject_non_finite,
         )
         requests.append((self.path, body, dict(self.headers)))
-        if self.path == "/flags/?v=2":
+        if self.path == "/flags/?v=4":
             response = {
                 "flags": {
                     "http-flag": {
-                        "enabled": True,
-                        "metadata": {"payload": '{"transport":"http"}'},
+                        "value": {"transport": "http"},
                     }
                 }
             }
@@ -129,7 +128,7 @@ def main():
     if "0 failures" not in output:
         return 1
     batches = [body for path, body, _ in requests if path == "/batch/"]
-    flags = [body for path, body, _ in requests if path == "/flags/?v=2"]
+    flags = [body for path, body, _ in requests if path == "/flags/?v=4"]
     assert len(batches) == 2 and len(flags) == 1, requests
     quit_event = batches[1]["batch"][0]
     assert quit_event["event"] == "$exception"

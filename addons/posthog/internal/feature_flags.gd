@@ -3,6 +3,8 @@ extends Node
 signal loaded
 signal request_finished(success: bool)
 
+const FlagRecord = preload("flag_record.gd")
+
 var config: PostHogConfig
 var storage: RefCounted
 var transport: Node
@@ -59,10 +61,7 @@ func get_flag(key: String, send_event: bool = true) -> PostHogFeatureFlag:
 	var legacy: Dictionary = _cache.get("featureFlags", {})
 	var details: Dictionary = flags.get(key, {}) if flags.get(key) is Dictionary else {}
 	if not details.is_empty():
-		var metadata: Dictionary = (
-			details.get("metadata", {}) if details.get("metadata") is Dictionary else {}
-		)
-		flag.metadata = metadata.duplicate(true)
+		flag.metadata = FlagRecord.public_metadata(details)
 		if details.get("failed") == true:
 			flag.metadata.erase("payload")
 		if details.get("failed") != true and details.get("enabled") is bool:
@@ -72,7 +71,7 @@ func get_flag(key: String, send_event: bool = true) -> PostHogFeatureFlag:
 				else details.enabled
 			)
 		if details.get("failed") != true:
-			flag.payload = metadata.get("payload")
+			flag.payload = flag.metadata.get("payload")
 	elif legacy.get(key) is bool or legacy.get(key) is String:
 		flag.value = legacy[key]
 	if flag.payload == null and details.get("failed") != true:
@@ -98,7 +97,7 @@ func _fetch(generation: int, body: Dictionary, attempt: int) -> void:
 	if generation != _generation or not enabled:
 		return
 	_request = transport.post(
-		"/flags/?v=2",
+		"/flags/?v=4",
 		body,
 		func(result: int, status: int, _headers: PackedStringArray, response: String):
 			if generation != _generation:
@@ -142,8 +141,9 @@ func _apply(response: Dictionary) -> bool:
 			incoming[field] = {}
 	var merge: bool = response.get("errorsWhileComputingFlags") == true
 	for key in incoming.flags.keys():
-		var details: Variant = incoming.flags[key]
-		if details is Dictionary and details.get("failed") == true:
+		var details := FlagRecord.read(key, incoming.flags[key])
+		incoming.flags[key] = details
+		if details.get("failed") == true:
 			incoming.featureFlags.erase(key)
 			incoming.featureFlagPayloads.erase(key)
 			if merge and get_flag(key, false).has_value:

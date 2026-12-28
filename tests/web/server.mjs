@@ -70,13 +70,12 @@ const api = createServer(async (request, response) => {
     return
   }
   response.setHeader('Content-Type', 'application/json')
-  if (request.url === '/allowed/flags/?v=2') {
+  if (request.url === '/allowed/flags/?v=4') {
     response.end(
       JSON.stringify({
         flags: {
           'export-flag': {
-            enabled: true,
-            variant: 'browser',
+            value: 'browser',
             metadata: { payload: '{"source":"web"}' },
           },
         },
