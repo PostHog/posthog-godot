@@ -27,7 +27,7 @@ func initialize() -> void:
 		and saved.context == context.call()
 		and saved.get("response") is Dictionary
 	):
-		_apply(saved.response)
+		_apply(saved.response, true)
 
 
 func reload() -> bool:
@@ -123,7 +123,7 @@ func _fetch(generation: int, body: Dictionary, attempt: int) -> void:
 	)
 
 
-func _apply(response: Dictionary) -> bool:
+func _apply(response: Dictionary, from_cache: bool = false) -> bool:
 	var quota: Variant = response.get("quotaLimited", [])
 	if quota is Array and quota.has("feature_flags"):
 		_cache = {}
@@ -141,9 +141,10 @@ func _apply(response: Dictionary) -> bool:
 			incoming[field] = {}
 	var merge: bool = response.get("errorsWhileComputingFlags") == true
 	for key in incoming.flags.keys():
-		var details := FlagRecord.read(key, incoming.flags[key])
-		incoming.flags[key] = details
-		if details.get("failed") == true:
+		if not from_cache:
+			incoming.flags[key] = FlagRecord.read(key, incoming.flags[key])
+		var details: Variant = incoming.flags[key]
+		if details is Dictionary and details.get("failed") == true:
 			incoming.featureFlags.erase(key)
 			incoming.featureFlagPayloads.erase(key)
 			if merge and get_flag(key, false).has_value:

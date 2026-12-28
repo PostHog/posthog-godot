@@ -3,6 +3,8 @@ extends RefCounted
 ##
 ## A typed record carries one `value` (boolean, string, number, object or null) instead of
 ## `enabled` and `variant`. The flag getters and events read those, so they are derived from it.
+##
+## Numbers that are not finite make a record unreadable too, because the cache can't store them.
 
 const Utils = preload("utils.gd")
 const METADATA_FIELDS = {
@@ -50,8 +52,8 @@ static func read(key: String, record: Variant) -> Dictionary:
 	result.metadata.merge(_pick(sent, RULE_FIELDS))
 	if value is float or value is int or value is Dictionary:
 		# The value is its own payload, and one sent beside it is ignored.
-		result.metadata["payload"] = value
-	elif not failed and sent.get("payload") != null:
+		result.metadata["payload"] = _to_json(value)
+	elif not failed and sent.has("payload"):
 		result.metadata["payload"] = sent.payload
 	return result
 
@@ -91,6 +93,7 @@ static func _is_readable(record: Variant) -> bool:
 				_has_types(metadata, METADATA_FIELDS)
 				and _has_types(metadata, RULE_FIELDS)
 				and _has_types(metadata, {"experiment_id": TYPE_INT})
+				and Utils.is_json(metadata.get("payload"))
 			)
 		)
 	)
@@ -103,7 +106,7 @@ static func _has_types(object: Dictionary, fields: Dictionary) -> bool:
 		if value == null or typeof(value) == fields[field]:
 			continue
 		# JSON numbers are parsed as floats.
-		if fields[field] == TYPE_INT and value is float and value == floorf(value):
+		if fields[field] == TYPE_INT and value is float and _is_integral(value):
 			continue
 		return false
 	return true
@@ -112,6 +115,31 @@ static func _has_types(object: Dictionary, fields: Dictionary) -> bool:
 static func _pick(object: Dictionary, fields: Dictionary) -> Dictionary:
 	var result := {}
 	for field: String in fields:
-		if object.get(field) != null:
+		if object.has(field):
 			result[field] = object[field]
 	return result
+
+
+static func _is_integral(number: float) -> bool:
+	return is_finite(number) and number == floorf(number)
+
+
+static func _to_json(value: Variant) -> String:
+	var written: Variant = _with_integers(value)
+	var json := JSON.stringify(written, "", false)
+	# By default, Godot writes only 15 digits of a number.
+	return json if JSON.parse_string(json) == value else JSON.stringify(written, "", false, true)
+
+
+# Godot parses 9007199254740991 exactly, but not the 9007199254740991.0 that it writes.
+static func _with_integers(value: Variant) -> Variant:
+	if value is float and _is_integral(value) and absf(value) < 9e18:
+		return int(value)
+	if value is Array:
+		return value.map(_with_integers)
+	if value is Dictionary:
+		var result := {}
+		for key: String in value:
+			result[key] = _with_integers(value[key])
+		return result
+	return value

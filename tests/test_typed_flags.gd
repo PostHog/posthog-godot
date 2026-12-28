@@ -123,6 +123,8 @@ static func _test_unreadable_records(suite: SceneTree) -> void:
 		'{"value":true,"metadata":{"variant_key":1}}',
 		'{"value":true,"metadata":{"forced_variant":"yes"}}',
 		'{"value":true,"metadata":{"experiment_id":"9"}}',
+		'{"value":true,"metadata":{"id":1e400}}',
+		'{"value":true,"metadata":{"payload":{"nested":1e400}}}',
 	]:
 		await _respond(node, '{"flags":{"garden":%s,"sibling":{"value":"blue"}}}' % record)
 		var flag: PostHogFeatureFlag = node.get_feature_flag("garden", false)
@@ -137,11 +139,22 @@ static func _test_unreadable_records(suite: SceneTree) -> void:
 static func _test_metadata(suite: SceneTree) -> void:
 	var metadata := {"id": 12, "version": 8, "description": "Layout", "has_experiment": true}
 	var rule := {
-		"config_version": 2, "rule_type": "experiment", "rule_id": "rule-1", "variant_key": "test"
+		"config_version": 2,
+		"rule_type": "experiment",
+		"rule_id": "rule-1",
+		"variant_key": "test",
+		"forced_variant": true
 	}
 	var sent := metadata.merged(rule).merged({"payload": '{"a":1}', "experiment_id": 9})
 	var node := await _load(
-		suite, {"flags": {"garden": {"value": "blue", "metadata": sent}, "size": {"value": 2.5}}}
+		suite,
+		{
+			"flags":
+			{
+				"garden": {"value": "blue", "metadata": sent},
+				"size": {"value": 2.5, "metadata": {"payload": "9"}}
+			}
+		}
 	)
 	suite.check(node._flags.transport.calls[0].path == "/flags/?v=4", "requests v=4")
 	var flag: PostHogFeatureFlag = node.get_feature_flag("garden", false)
@@ -168,11 +181,12 @@ static func _test_restart(suite: SceneTree) -> void:
 		"text": {"value": "blue", "metadata": {"payload": "1"}},
 		"none": {"value": null},
 		"object": {"value": {"columns": 2.0}},
-		"number": {"value": 2.5},
+		"number": {"value": 3.141592653589793},
+		"large": {"value": 9007199254740991},
 		"failed": {"value": "blue", "failed": true},
 		"unreadable": {"value": []}
 	}
-	await _respond(node, JSON.stringify({"flags": flags}))
+	await _respond(node, JSON.stringify({"flags": flags}, "", true, true))
 	for restarted in [false, true]:
 		if restarted:
 			await suite.dispose(node)
@@ -187,7 +201,19 @@ static func _test_restart(suite: SceneTree) -> void:
 		suite.check(
 			_same(object.value, true) and object.payload == {"columns": 2.0}, "object value" + label
 		)
-		suite.check(_same(node.get_feature_flag_payload("number"), 2.5), "number value" + label)
+		suite.check(
+			_same(node.get_feature_flag_payload("number"), 3.141592653589793),
+			"number value" + label
+		)
+		suite.check(
+			int(node.get_feature_flag_payload("large")) == 9007199254740991, "large number" + label
+		)
+		object.payload.columns = 9
+		object.metadata.payload = null
+		suite.check(
+			node.get_feature_flag_payload("object") == {"columns": 2.0},
+			"changing a returned flag leaves the cache alone" + label
+		)
 		suite.check(
 			not node.get_feature_flag("failed", false).has_value, "failed has no value" + label
 		)
@@ -216,7 +242,7 @@ static func _test_partial_response(suite: SceneTree) -> void:
 static func _test_event_matches_older_record(suite: SceneTree) -> void:
 	var shared := {
 		"reason": {"code": "condition_match", "condition_index": 0, "description": "Matched"},
-		"metadata": {"id": 5, "version": 3}
+		"metadata": {"id": 5, "version": 3, "description": null, "payload": null}
 	}
 	var events: Array[Dictionary] = []
 	for value: Dictionary in [{"enabled": true, "variant": "blue"}, {"value": "blue"}]:
@@ -227,7 +253,8 @@ static func _test_event_matches_older_record(suite: SceneTree) -> void:
 		for name: String in sent:
 			if name.begins_with("$feature_flag"):
 				event[name] = sent[name]
+		event.metadata = node.get_feature_flag("garden", false).metadata
 		events.append(event)
 		await suite.dispose(node)
 	suite.check(events[1]["$feature_flag_reason"] == "Matched", "event has the reason")
-	suite.check(events[0] == events[1], "typed and older records send the same event")
+	suite.check(events[0] == events[1], "typed and older records give the same event and metadata")
