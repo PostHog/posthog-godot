@@ -3,10 +3,14 @@ extends RefCounted
 ##
 ## A typed record carries one `value` (boolean, string, number, object or null) instead of
 ## `enabled` and `variant`. The flag getters and events read those, so they are derived from it.
-##
-## Numbers that are not finite make a record unreadable too, because the cache can't store them.
 
 const Utils = preload("utils.gd")
+const RECORD_FIELDS = {
+	"key": TYPE_STRING,
+	"failed": TYPE_BOOL,
+	"reason": TYPE_DICTIONARY,
+	"metadata": TYPE_DICTIONARY,
+}
 const METADATA_FIELDS = {
 	"id": TYPE_INT,
 	"version": TYPE_INT,
@@ -38,10 +42,8 @@ static func read(key: String, record: Variant) -> Dictionary:
 		return {"key": key, "enabled": false}
 	var failed: bool = record.get("failed") == true
 	var value: Variant = null if failed else record.value
-	var result := {"key": key, "value": value, "enabled": value is not bool and value != null}
-	if value is bool:
-		result.enabled = value
-	elif value is String:
+	var result := {"key": key, "value": value, "enabled": value if value is bool else value != null}
+	if value is String:
 		result.variant = value
 	if failed:
 		result.failed = true
@@ -69,33 +71,20 @@ static func public_metadata(details: Dictionary) -> Dictionary:
 	return metadata
 
 
+# Numbers that are not finite are unreadable too, because the cache can't store them.
 static func _is_readable(record: Variant) -> bool:
-	if not record is Dictionary:
+	if not record is Dictionary or record.value is Array or not Utils.is_json(record.value):
 		return false
-	if record.value is Array or not Utils.is_json(record.value):
+	if not _has_types(record, RECORD_FIELDS):
 		return false
-	if not _has_types(
-		record,
-		{
-			"key": TYPE_STRING,
-			"failed": TYPE_BOOL,
-			"reason": TYPE_DICTIONARY,
-			"metadata": TYPE_DICTIONARY,
-		}
-	):
-		return false
-	var metadata: Variant = record.get("metadata")
+	var reason: Dictionary = record.reason if record.get("reason") else {}
+	var metadata: Dictionary = record.metadata if record.get("metadata") else {}
 	return (
-		(record.get("reason") == null or _has_types(record.reason, REASON_FIELDS))
-		and (
-			metadata == null
-			or (
-				_has_types(metadata, METADATA_FIELDS)
-				and _has_types(metadata, RULE_FIELDS)
-				and _has_types(metadata, {"experiment_id": TYPE_INT})
-				and Utils.is_json(metadata.get("payload"))
-			)
-		)
+		_has_types(reason, REASON_FIELDS)
+		and _has_types(metadata, METADATA_FIELDS)
+		and _has_types(metadata, RULE_FIELDS)
+		and _has_types(metadata, {"experiment_id": TYPE_INT})
+		and Utils.is_json(metadata.get("payload"))
 	)
 
 
