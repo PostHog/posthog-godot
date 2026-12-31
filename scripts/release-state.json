@@ -1,0 +1,10 @@
+[
+  {
+    "name": "posthog-godot",
+    "versionFile": "package.json",
+    "versionPattern": "\"version\": \"([^\"]+)\"",
+    "tagPrefix": "",
+    "changelog": "CHANGELOG.md",
+    "registryUrl": "https://github.com/PostHog/posthog-godot/releases/download/{version}/SHA256SUMS"
+  }
+]

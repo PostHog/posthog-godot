@@ -45,9 +45,9 @@ def main():
             deletions.append({"path": path})
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     message = f"chore: release {os.environ['NEW_VERSION']} [version bump]"
-    remote = json.loads(
+    comparison = json.loads(
         subprocess.run(
-            ["gh", "api", f"repos/{os.environ['GH_REPO']}/commits/main"],
+            ["gh", "api", f"repos/{os.environ['GH_REPO']}/compare/{source}...main"],
             text=True,
             stdout=subprocess.PIPE,
             check=True,
@@ -67,7 +67,16 @@ def main():
             }
         },
     }
-    if remote["sha"] == source:
+    # A retry finds the release commit here, even if main has advanced past it.
+    existing = [
+        commit["sha"]
+        for commit in comparison["commits"]
+        if [parent["sha"] for parent in commit["parents"]] == [source]
+        and commit["commit"]["tree"]["sha"] == expected_tree
+        and commit["commit"]["message"] == message
+        and commit["commit"]["verification"]["verified"]
+    ]
+    if comparison["status"] == "identical":
         result = subprocess.run(
             ["gh", "api", "graphql", "--input", "-"],
             input=json.dumps(request),
@@ -79,13 +88,8 @@ def main():
         if response.get("errors"):
             raise RuntimeError(response["errors"])
         sha = response["data"]["createCommitOnBranch"]["commit"]["oid"]
-    elif (
-        [parent["sha"] for parent in remote["parents"]] == [source]
-        and remote["commit"]["tree"]["sha"] == expected_tree
-        and remote["commit"]["message"] == message
-        and remote["commit"]["verification"]["verified"]
-    ):
-        sha = remote["sha"]
+    elif existing:
+        sha = existing[0]
     else:
         raise ValueError(
             "main moved since candidate preparation; prepare a new candidate"

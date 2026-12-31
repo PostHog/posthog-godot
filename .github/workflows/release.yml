@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths: ['.changeset/*.md']
   workflow_dispatch:
+    inputs:
+      allow_untagged:
+        description: 'Abandon an unfinished release on main; needs a pending change intent that bumps it (see RELEASING.md)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +45,10 @@ jobs:
           version: 11.13.1
           runtime: node@24
           install: false
+      - name: Check for an unfinished release
+        env:
+          ALLOW_UNTAGGED: ${{ inputs.allow_untagged && '--allow-untagged' || '' }}
+        run: node scripts/release-state.cjs check-previous --state "$RUNNER_TEMP/unfinished.json" ${ALLOW_UNTAGGED:+"$ALLOW_UNTAGGED"}
       - name: Apply pending change intents without committing
         id: plan
         shell: bash
@@ -46,6 +56,7 @@ jobs:
           set -euo pipefail
           old_version=$(python -c 'import json; print(json.load(open("package.json"))["version"])')
           pnpm version -r
+          node scripts/release-state.cjs check-abandoned --state "$RUNNER_TEMP/unfinished.json"
           new_version=$(python -c 'import json; print(json.load(open("package.json"))["version"])')
           if [ "$old_version" = "$new_version" ]; then
             echo "No pending releasable change intents"
@@ -144,6 +155,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare-candidate.outputs.source-sha }}
+          # Release notes need every tag.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -212,6 +225,7 @@ jobs:
           SOURCE_SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
+          notes=$(node scripts/release-state.cjs notes --package posthog-godot --version "$VERSION")
           cd dist
           sha256sum --check SHA256SUMS
           test "$(jq -r '.source_commit' asset-library.json)" = "$SOURCE_SHA"
@@ -223,10 +237,16 @@ jobs:
           else
             gh api "repos/$GH_REPO/git/refs" -f ref="$tag_ref" -f sha="$SOURCE_SHA"
           fi
+          if [ "$(gh release view "$VERSION" --repo "$GH_REPO" --json isDraft --jq .isDraft || true)" = false ]; then
+            echo "Release $VERSION is already published"
+            exit 0
+          fi
           gh release create "$VERSION" "posthog-godot-${VERSION}.zip" SHA256SUMS asset-library.json \
             --repo "$GH_REPO" --verify-tag --prerelease --latest=false \
             --title "PostHog Godot $VERSION (Experimental)" --generate-notes \
-            --notes "Experimental Godot 4.5+ SDK. Install the posthog-godot ZIP below, not the automatic source archives. See the packaged documentation for limitations. Asset Library submission is a separate manual step."
+            --notes "Experimental Godot 4.5+ SDK. Install the posthog-godot ZIP below, not the automatic source archives. See the packaged documentation for limitations. Asset Library submission is a separate manual step.
+
+          $notes"
 
   notify-result:
     name: Notify Slack/PostHog - Release Result
